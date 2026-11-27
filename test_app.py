@@ -14,6 +14,7 @@ from app import (
     ScanResult,
     _launcher_display_name,
     _record_deleted_files,
+    _should_send_discord_report,
     discover_launcher_mod_folders,
     inspect_jar,
     scan_minecraft_folder,
@@ -22,6 +23,12 @@ from app import (
 
 
 class HackCheckerTests(unittest.TestCase):
+    def test_discord_report_requires_explicit_consent(self):
+        webhook_url = "https://discord.com/api/webhooks/1/secret"
+        self.assertFalse(_should_send_discord_report(webhook_url, False))
+        self.assertFalse(_should_send_discord_report("", True))
+        self.assertTrue(_should_send_discord_report(webhook_url, True))
+
     def test_flags_known_client_in_jar_filename(self):
         with tempfile.TemporaryDirectory() as directory:
             jar = Path(directory) / "meteor-client.jar"

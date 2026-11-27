@@ -38,21 +38,23 @@ Windows Settings. Python is not required on the target PC.
 
 ## Optional Discord report
 
-To send the full report automatically after each scan, set the
-`MHC_DISCORD_WEBHOOK_URL` environment variable to a webhook URL for a Discord
-channel you control. In PowerShell, run the following with your webhook URL
-locally, then open a new PowerShell window and restart the app:
+To enable Discord reports, set the `MHC_DISCORD_WEBHOOK_URL` environment
+variable to a webhook URL for a Discord channel you control. In PowerShell,
+run the following with your webhook URL locally, then restart the app:
 
 ```powershell
 setx MHC_DISCORD_WEBHOOK_URL "YOUR_DISCORD_WEBHOOK_URL"
 ```
 
 Keep the webhook URL private and out of source control. If the variable is
-unset, no Discord request is made. Discord receives a brief scan summary and
-the full report as a `minecraft-hack-check-report.txt` attachment. The report
-matches **Save report...**, including full local paths, installed JAR filenames,
-findings, unreadable-file details, and newly detected missing JAR paths. The app
-compares each completed scan with the prior inventory for that folder and
+unset, no Discord request is made. Reports are **not sent by default**: select
+the per-scan Discord opt-in in the app to send that scan's report. The choice
+clears after each scan. Recipients must configure their own webhook; the
+installer does not contain yours. Discord receives a brief scan summary and
+the full report as a `minecraft-hack-check-report.txt` attachment, including
+full local paths, installed JAR filenames, findings, unreadable-file details,
+and newly detected missing JAR paths. Review the report contents before
+opting in. The app compares each completed scan with the prior inventory for that folder and
 appends disappeared JAR paths to `%LOCALAPPDATA%\Minecraft Hack Checker\deleted-files.log`.
 The first scan establishes a baseline; earlier deletions cannot be recovered.
 This detects files no longer present in a scanned folder, which may have been

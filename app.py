@@ -74,10 +74,15 @@ class ScanResult:
     deleted_paths: tuple[Path, ...] = ()
     deletion_baseline_created: bool = False
     incomplete_folders: tuple[Path, ...] = ()
+    discord_opted_out: bool = False
 
 
 class DiscordDeliveryError(Exception):
     pass
+
+
+def _should_send_discord_report(webhook_url: str, consented: bool) -> bool:
+    return bool(webhook_url.strip()) and consented
 
 
 class _NoRedirectHandler(HTTPRedirectHandler):
@@ -681,6 +686,11 @@ class HackCheckerApp:
         style.configure("Section.TLabel", background=surface, foreground=foreground,
                         font=("Segoe UI", 12, "bold"))
         style.configure("Card.TLabel", background=surface, foreground=foreground)
+        style.configure("Card.TCheckbutton", background=surface, foreground=foreground)
+        style.map(
+            "Card.TCheckbutton",
+            foreground=[("disabled", muted), ("active", accent)],
+        )
         style.configure("MutedCard.TLabel", background=surface, foreground="#77859A",
                         font=("Segoe UI", 8, "bold"))
         style.configure("MetricValue.TLabel", background=surface, foreground=foreground,
@@ -848,9 +858,13 @@ class HackCheckerApp:
             style="Card.TLabel",
             wraplength=760,
         ).pack(anchor=W, pady=(3, 0))
+        self.discord_webhook_configured = bool(
+            os.environ.get(DISCORD_WEBHOOK_ENV, "").strip()
+        )
+        self.discord_opt_in_var = tk.BooleanVar(value=False)
         discord_status = (
-            "Discord: webhook configured."
-            if os.environ.get(DISCORD_WEBHOOK_ENV, "").strip()
+            "Discord: webhook ready; reports are opt-in for each scan."
+            if self.discord_webhook_configured
             else f"Discord: off; {DISCORD_WEBHOOK_ENV} is not set."
         )
         self.discord_status_var = tk.StringVar(value=discord_status)
@@ -859,6 +873,14 @@ class HackCheckerApp:
             textvariable=self.discord_status_var,
             style="Discord.TLabel",
         ).pack(side=RIGHT, padx=(16, 0))
+        self.discord_opt_in = ttk.Checkbutton(
+            status_card,
+            text="Send this scan's full report to Discord (includes local paths and mod names)",
+            variable=self.discord_opt_in_var,
+            style="Card.TCheckbutton",
+            state="normal" if self.discord_webhook_configured else "disabled",
+        )
+        self.discord_opt_in.pack(anchor=W, pady=(8, 0))
         self.progress = ttk.Progressbar(status_card, mode="indeterminate", length=180)
         self.progress.pack(fill="x", pady=(10, 0))
 
@@ -1024,12 +1046,19 @@ class HackCheckerApp:
                 return
             folders = (folder,)
 
+        webhook_url = os.environ.get(DISCORD_WEBHOOK_ENV, "").strip()
+        send_to_discord = _should_send_discord_report(
+            webhook_url,
+            self.discord_opt_in_var.get(),
+        )
+        self.discord_opt_in_var.set(False)
         self.scanning = True
         self.last_result = None
         self.export_button.configure(state="disabled")
         self.scan_button.configure(state="disabled")
         self.browse_button.configure(state="disabled")
         self.path_entry.configure(state="disabled")
+        self.discord_opt_in.configure(state="disabled")
         self.table.delete(*self.table.get_children())
         self.empty_state.pack_forget()
         self.table_frame.pack(fill=BOTH, expand=True)
@@ -1039,8 +1068,10 @@ class HackCheckerApp:
         for value in self.metric_vars.values():
             value.set("...")
         self.progress.start(12)
-        if os.environ.get(DISCORD_WEBHOOK_ENV, "").strip():
-            self.discord_status_var.set("Discord: will send the full report when the scan finishes.")
+        if send_to_discord:
+            self.discord_status_var.set("Discord: opted in; full report will be sent when the scan finishes.")
+        elif webhook_url:
+            self.discord_status_var.set("Discord: no report will be sent; opt-in is off for this scan.")
         else:
             self.discord_status_var.set("Discord: off; no report will be sent.")
 
@@ -1079,23 +1110,20 @@ class HackCheckerApp:
                     deleted_paths=deleted_paths,
                     deletion_baseline_created=baseline_created,
                 )
-                webhook_url = os.environ.get(DISCORD_WEBHOOK_ENV, "").strip()
                 if webhook_url:
-                    self.events.put(("discord_sending", None))
-                    try:
-                        send_discord_report(webhook_url, result)
-                    except DiscordDeliveryError as error:
-                        result = replace(
-                            result,
-                            discord_configured=True,
-                            discord_error=str(error),
-                        )
-                    else:
-                        result = replace(
-                            result,
-                            discord_configured=True,
-                            discord_sent=True,
-                        )
+                    result = replace(
+                        result,
+                        discord_configured=True,
+                        discord_opted_out=not send_to_discord,
+                    )
+                    if send_to_discord:
+                        self.events.put(("discord_sending", None))
+                        try:
+                            send_discord_report(webhook_url, result)
+                        except DiscordDeliveryError as error:
+                            result = replace(result, discord_error=str(error))
+                        else:
+                            result = replace(result, discord_sent=True)
                 self.events.put(("complete", result))
             except OSError as error:
                 self.events.put(("failure", str(error)))
@@ -1133,6 +1161,9 @@ class HackCheckerApp:
         self.scan_button.configure(state="normal")
         self.browse_button.configure(state="normal")
         self.path_entry.configure(state="normal")
+        self.discord_opt_in.configure(
+            state="normal" if self.discord_webhook_configured else "disabled"
+        )
 
     def show_result(self, result: ScanResult) -> None:
         self.last_result = result
@@ -1191,10 +1222,14 @@ class HackCheckerApp:
             self.discord_status_var.set("Discord: full report sent.")
         elif result.discord_error:
             self.discord_status_var.set(f"Discord: delivery failed: {result.discord_error}")
-        else:
+        elif result.discord_opted_out:
+            self.discord_status_var.set("Discord: not sent; opt-in was off for this scan.")
+        elif not result.discord_configured:
             self.discord_status_var.set(
-                f"Discord: not sent; set {DISCORD_WEBHOOK_ENV} before launching the app."
+                f"Discord: off; set {DISCORD_WEBHOOK_ENV} before launching the app."
             )
+        else:
+            self.discord_status_var.set("Discord: not sent.")
         self.export_button.configure(state="normal")
 
     def _show_launcher_folders(

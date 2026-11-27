@@ -1,5 +1,5 @@
 #define AppName "Minecraft Hack Checker"
-#define AppVersion "1.0.0"
+#define AppVersion "1.0.1"
 
 [Setup]
 AppId={{A1C74E32-608B-4F47-A186-0B9BC7A5A04E}
